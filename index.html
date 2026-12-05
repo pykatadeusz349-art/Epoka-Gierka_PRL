@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#241a12">
+<meta name="description" content="GIEREK RUN: EPOKA PRL — retro gra zręcznościowa inspirowana Polską lat 70. Zbieraj odznaki, unikaj przeciwników i zdobywaj rekordy!">
+<meta name="robots" content="index,follow">
+<title>GIEREK RUN: EPOKA PRL — gra online</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#241a12;color:#f4e4bc;font-family:Arial,Helvetica,sans-serif;touch-action:none}
+#game{position:relative;width:100%;height:100%;overflow:hidden;background:#34261b}
+#bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.38;filter:sepia(.7) contrast(1.1);z-index:0;pointer-events:none}
+canvas{position:absolute;inset:0;width:100%;height:100%;z-index:1}
+#hud{position:absolute;z-index:3;top:0;left:0;right:0;padding:9px 5px;text-align:center;background:#1c120bee;border-bottom:2px solid #c99e5a;font-size:clamp(11px,2.8vw,14px);font-weight:bold;display:none}
+.hi{display:inline-block;margin:2px 6px}.gold{color:#fde047}
+#shield{display:inline-block;background:#1e3a5f;color:#bfdbfe;padding:3px 7px;border-radius:5px}
+#scene{position:absolute;z-index:3;bottom:0;left:0;right:0;padding:7px;background:#1c120be8;border-top:1px solid #c99e5a;text-align:center;color:#ffd700;font-weight:bold;font-size:12px;display:none}
+.overlay{position:absolute;z-index:5;inset:0;background:#120c08e8;display:flex;align-items:center;justify-content:center;padding:16px;text-align:center}
+.panel{width:min(440px,100%);max-height:92%;overflow:auto;padding:20px 17px;background:#3a2b1e;border:3px solid #c99e5a;border-radius:13px;box-shadow:0 6px 24px #000b}
+h1{font-size:clamp(21px,5vw,28px);color:#ff5555;text-shadow:1px 2px 3px #000;margin:0 0 12px}
+p{font-size:14px;line-height:1.45;margin:8px 0;color:#ebd9b7}
+.mo{color:#7dd3fc;font-weight:bold}.red{color:#ff7777;font-weight:bold}.yellow{color:#fde047;font-weight:bold}
+button{border:2px solid #ff8888;border-radius:8px;background:#c22;color:white;font-size:17px;font-weight:bold;padding:13px 25px;margin-top:12px;cursor:pointer;touch-action:manipulation}
+button:active{background:#911}
+#over{display:none}
+#result{font-size:27px;color:#ffd700;font-weight:bold;margin:12px}
+#credits{font-size:10px;opacity:.8;margin-top:12px}
+#credits a{color:#f5d38d}
+</style>
+</head>
+<body>
+<div id="game">
+<img id="bg" alt="" aria-hidden="true">
+<canvas id="c" aria-label="Pole gry GIEREK RUN"></canvas>
+<div id="hud">
+ <span class="hi">CZAS: <span id="time" class="gold">00:00</span></span>
+ <span class="hi">PKT: <span id="score">0</span></span>
+ <span class="hi">REKORD: <span id="best">0</span></span>
+ <span class="hi"><span id="shield">MO: BRAK</span></span>
+</div>
+<div id="scene">POLSKA LAT 70.</div>
+<section id="start" class="overlay">
+ <div class="panel">
+  <h1>GIEREK RUN<br>EPOKA PRL</h1>
+  <p>Steruj Edwardem Gierkiem palcem, myszką albo klawiszami <b>WASD / strzałkami</b>.</p>
+  <p>Zbieraj czerwone odznaki <span class="red">PZPR</span> (+10 pkt).</p>
+  <p>Unikaj przeciwników z napisem <span class="yellow">SOLIDARNOŚĆ</span>.</p>
+  <p>Złap niebieski żeton <span class="mo">MO</span>, aby uzyskać 5 sekund ochrony. W tym czasie możesz usuwać przeciwników (+25 pkt).</p>
+  <p>Przetrwaj jak najdłużej i pobij swój rekord!</p>
+  <button id="startBtn">START GRY</button>
+  <div id="credits">Zdjęcia: Wikimedia Commons. Gra fanowska, niezwiązana z żadną organizacją.</div>
+ </div>
+</section>
+<section id="over" class="overlay">
+ <div class="panel">
+  <h1>KONIEC EPOKI!</h1>
+  <p id="reason">Dopadł Cię przeciwnik!</p>
+  <p>Czas rundy: <b id="finalTime">00:00</b></p>
+  <div id="result">Wynik: 0</div>
+  <p>Najlepszy wynik: <b id="finalBest">0</b></p>
+  <button id="againBtn">ZAGRAJ PONOWNIE</button>
+ </div>
+</section>
+</div>
+<script>
+(function(){
+"use strict";
+var canvas=document.getElementById("c"),ctx=canvas.getContext("2d"),bg=document.getElementById("bg");
+var hud=document.getElementById("hud"),sceneLabel=document.getElementById("scene");
+var startScreen=document.getElementById("start"),overScreen=document.getElementById("over");
+var scoreEl=document.getElementById("score"),bestEl=document.getElementById("best"),timeEl=document.getElementById("time"),shieldEl=document.getElementById("shield");
+var W=320,H=480,dpr=1,state="start",raf=0,last=0,acc=0,frame=0,score=0,best=0,spawn=0,moSpawn=0,sceneTick=0,sceneIndex=0;
+var STEP=1000/30,keys={},pointer=false;
+try{best=Number(localStorage.getItem("gierekRunBest"))||0}catch(e){}
+bestEl.textContent=best;
+var scenes=[
+ {name:"FIAT 126P — MALUCH (1973)",url:"https://commons.wikimedia.org/wiki/Special:FilePath/PF126p.jpg?width=1400",credit:"Fiat 126p, Ostrów Wielkopolski, 1973 — Wikimedia Commons, Stiopa, CC BY-SA 3.0"},
+ {name:"DWORZEC CENTRALNY — WARSZAWA",url:"https://commons.wikimedia.org/wiki/Special:FilePath/Dworzec_Centralny_w_Warszawie_2021b.jpg?width=1400",credit:"Dworzec Centralny — Wikimedia Commons, Adrian Grycuk, CC BY-SA"},
+ {name:"POLSKA LAT 70. — PRZEMYSŁ",url:"https://commons.wikimedia.org/wiki/Special:FilePath/PF126p.jpg?width=1400",credit:"Fotografia Fiata 126p — Wikimedia Commons, Stiopa, CC BY-SA 3.0"}
+];
+var player={x:160,y:240,tx:160,ty:240,r:24,speed:7,shield:0};
+var badges=[],enemies=[],tokens=[],popups=[];
+function resize(){
+ var rect=canvas.getBoundingClientRect();dpr=Math.min(window.devicePixelRatio||1,2);
+ W=Math.max(1,Math.floor(rect.width));H=Math.max(1,Math.floor(rect.height));
+ canvas.width=Math.floor(W*dpr);canvas.height=Math.floor(H*dpr);
+ ctx.setTransform(dpr,0,0,dpr,0,0);
+ if(state==="start"){player.x=player.tx=W/2;player.y=player.ty=H/2}
+ draw();
+}
+window.addEventListener("resize",resize);
+function setScene(){
+ var s=scenes[sceneIndex];sceneLabel.textContent=s.name;bg.style.display="none";
+ bg.onload=function(){bg.style.display="block"};
+ bg.onerror=function(){bg.style.display="none"};
+ bg.src=s.url;
+}
+function fmt(n){var sec=Math.floor(n/30),m=Math.floor(sec/60),s=sec%60;return String(m).padStart(2,"0")+":"+String(s).padStart(2,"0")}
+function popup(x,y,t,c){popups.push({x:x,y:y,t:t,c:c,life:35})}
+function spawnBadge(){var m=42;badges.push({x:m+Math.random()*Math.max(1,W-2*m),y:75+Math.random()*Math.max(1,H-135),r:17})}
+function spawnToken(){if(tokens.length)return;tokens.push({x:48+Math.random()*Math.max(1,W-96),y:80+Math.random()*Math.max(1,H-145),r:19,life:300})}
+function spawnEnemy(){
+ var side=Math.floor(Math.random()*4),x,y;
+ if(side===0){x=Math.random()*W;y=-25}else if(side===1){x=W+25;y=Math.random()*H}else if(side===2){x=Math.random()*W;y=H+25}else{x=-25;y=Math.random()*H}
+ enemies.push({x:x,y:y,r:19,s:1.8+Math.min(2.2,score/220)+Math.random()*.6});
+}
+function start(){
+ cancelAnimationFrame(raf);state="play";score=0;frame=spawn=moSpawn=sceneTick=0;sceneIndex=0;
+ player.x=player.tx=W/2;player.y=player.ty=H/2;player.shield=0;
+ badges=[];enemies=[];tokens=[];popups=[];spawnBadge();spawnBadge();spawnEnemy();
+ scoreEl.textContent="0";timeEl.textContent="00:00";shieldEl.textContent="MO: BRAK";
+ startScreen.style.display="none";overScreen.style.display="none";hud.style.display="block";sceneLabel.style.display="block";
+ setScene();last=performance.now();acc=0;raf=requestAnimationFrame(loop);
+}
+function end(){
+ state="over";cancelAnimationFrame(raf);player.shield=0;
+ if(score>best){best=score;try{localStorage.setItem("gierekRunBest",String(best))}catch(e){}}
+ document.getElementById("reason").textContent="Dopadł Cię przeciwnik Solidarności!";
+ document.getElementById("finalTime").textContent=fmt(frame);
+ document.getElementById("result").textContent="Wynik: "+score;
+ document.getElementById("finalBest").textContent=best;bestEl.textContent=best;
+ hud.style.display="none";sceneLabel.style.display="none";overScreen.style.display="flex";
+}
+function update(){
+ frame++;sceneTick++;
+ if(sceneTick>=240){sceneTick=0;sceneIndex=(sceneIndex+1)%scenes.length;setScene()}
+ timeEl.textContent=fmt(frame);
+ if(player.shield>0){player.shield--;shieldEl.textContent="MO: "+Math.ceil(player.shield/30)+"s";if(!player.shield)shieldEl.textContent="MO: BRAK"}
+ var mx=(keys.ArrowRight||keys.d||keys.D?1:0)-(keys.ArrowLeft||keys.a||keys.A?1:0);
+ var my=(keys.ArrowDown||keys.s||keys.S?1:0)-(keys.ArrowUp||keys.w||keys.W?1:0);
+ if(mx||my){var len=Math.hypot(mx,my)||1;player.x+=mx/len*player.speed;player.y+=my/len*player.speed;player.tx=player.x;player.ty=player.y}
+ else{var dx=player.tx-player.x,dy=player.ty-player.y,dist=Math.hypot(dx,dy);if(dist>2){var step=Math.min(player.speed+1,dist);player.x+=dx/dist*step;player.y+=dy/dist*step}}
+ player.x=Math.max(player.r+3,Math.min(W-player.r-3,player.x));player.y=Math.max(58+player.r,Math.min(H-43-player.r,player.y));
+ for(var i=badges.length-1;i>=0;i--){var b=badges[i];if(Math.hypot(player.x-b.x,player.y-b.y)<player.r+b.r){score+=10;scoreEl.textContent=score;popup(b.x,b.y,"+10 PZPR","#ff7777");badges.splice(i,1);spawnBadge()}}
+ moSpawn++;if(moSpawn>=375){moSpawn=0;spawnToken()}
+ for(i=tokens.length-1;i>=0;i--){var t=tokens[i];t.life--;if(t.life<=0){tokens.splice(i,1);continue}if(Math.hypot(player.x-t.x,player.y-t.y)<player.r+t.r){player.shield=150;shieldEl.textContent="MO: 5s";popup(player.x,player.y-30,"MO OCHRONA!","#7dd3fc");tokens.splice(i,1)}}
+ spawn++;var rate=Math.max(55,130-Math.floor(score/12));if(spawn>=rate&&enemies.length<10){spawn=0;spawnEnemy()}
+ var protectedNow=player.shield>0;
+ for(i=enemies.length-1;i>=0;i--){var e=enemies[i],ex=player.x-e.x,ey=player.y-e.y,d=Math.hypot(ex,ey)||1;
+ e.x+=(protectedNow?-1:1)*ex/d*e.s;e.y+=(protectedNow?-1:1)*ey/d*e.s;
+ if(d<player.r+e.r-2){if(protectedNow){score+=25;scoreEl.textContent=score;popup(e.x,e.y,"+25","#fde047");enemies.splice(i,1)}else{end();return}}}
+ for(i=popups.length-1;i>=0;i--){popups[i].y-=1;popups[i].life--;if(popups[i].life<=0)popups.splice(i,1)}
+}
+function draw(){
+ if(!ctx)return;
+ ctx.clearRect(0,0,W,H);
+ if(bg.style.display==="none"){
+  var grad=ctx.createLinearGradient(0,0,W,H);grad.addColorStop(0,"#5a4030");grad.addColorStop(1,"#211811");ctx.fillStyle=grad;ctx.fillRect(0,0,W,H);
+  ctx.fillStyle="#806047";for(var x=8;x<W;x+=65){var h=90+(x*13%100);ctx.fillRect(x,H-35-h,45,h);for(var wy=H-25-h;wy<H-45;wy+=22)for(var wx=x+8;wx<x+40;wx+=18){ctx.fillStyle="#c6a16c";ctx.fillRect(wx,wy,7,9)}ctx.fillStyle="#806047"}
+ }
+ ctx.save();ctx.strokeStyle="rgba(255,230,190,.08)";for(var gx=0;gx<W;gx+=40){ctx.beginPath();ctx.moveTo(gx,0);ctx.lineTo(gx,H);ctx.stroke()}ctx.restore();
+ badges.forEach(function(b){ctx.beginPath();ctx.arc(b.x,b.y,b.r,0,Math.PI*2);ctx.fillStyle="#c71919";ctx.fill();ctx.lineWidth=2;ctx.strokeStyle="#ffd700";ctx.stroke();ctx.fillStyle="#fff";ctx.font="bold 10px Arial";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText("PZPR",b.x,b.y)});
+ tokens.forEach(function(t){ctx.beginPath();ctx.arc(t.x,t.y,t.r,0,Math.PI*2);ctx.fillStyle="#0759bd";ctx.fill();ctx.lineWidth=2;ctx.strokeStyle="#fff";ctx.stroke();ctx.fillStyle="#fff";ctx.font="bold 12px Arial";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText("MO",t.x,t.y)});
+ enemies.forEach(function(e){ctx.beginPath();ctx.arc(e.x,e.y,e.r,0,Math.PI*2);ctx.fillStyle="#fff";ctx.fill();ctx.lineWidth=3;ctx.strokeStyle="#c22";ctx.stroke();ctx.fillStyle="#b11";ctx.font="bold 8px Arial";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText("SOLID.",e.x,e.y)});
+ if(player.shield>0){ctx.beginPath();ctx.arc(player.x,player.y,player.r+9,0,Math.PI*2);ctx.fillStyle="rgba(0,119,255,.2)";ctx.fill();ctx.lineWidth=3;ctx.strokeStyle="#38bdf8";ctx.stroke()}
+ ctx.beginPath();ctx.arc(player.x,player.y,player.r+3,0,Math.PI*2);ctx.fillStyle="#ffd700";ctx.fill();
+ ctx.beginPath();ctx.arc(player.x,player.y,player.r,0,Math.PI*2);ctx.fillStyle="#d2b69a";ctx.fill();
+ ctx.fillStyle="#3b3028";ctx.beginPath();ctx.arc(player.x,player.y-7,player.r*.82,Math.PI,Math.PI*2);ctx.fill();
+ ctx.fillStyle="#222";ctx.fillRect(player.x-10,player.y-3,5,3);ctx.fillRect(player.x+5,player.y-3,5,3);
+ ctx.fillStyle="#eee";ctx.fillRect(player.x-8,player.y+7,16,3);
+ ctx.fillStyle="#21170f";ctx.fillRect(player.x-39,player.y+player.r+6,78,13);ctx.strokeStyle="#ffd700";ctx.strokeRect(player.x-39,player.y+player.r+6,78,13);
+ ctx.fillStyle="#ffd700";ctx.font="bold 8px Arial";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText("EDWARD GIEREK",player.x,player.y+player.r+12);
+ popups.forEach(function(p){ctx.fillStyle=p.c;ctx.font="bold 12px Arial";ctx.textAlign="center";ctx.fillText(p.t,p.x,p.y)});
+}
+function loop(now){if(state!=="play")return;var dt=Math.min(120,now-last);last=now;acc+=dt;while(acc>=STEP&&state==="play"){update();acc-=STEP}draw();if(state==="play")raf=requestAnimationFrame(loop)}
+function pointerTarget(e){var r=canvas.getBoundingClientRect();player.tx=e.clientX-r.left;player.ty=e.clientY-r.top}
+canvas.addEventListener("pointerdown",function(e){if(state!=="play")return;pointer=true;pointerTarget(e);try{canvas.setPointerCapture(e.pointerId)}catch(err){}});
+canvas.addEventListener("pointermove",function(e){if(pointer&&state==="play")pointerTarget(e)});
+window.addEventListener("pointerup",function(){pointer=false});
+window.addEventListener("keydown",function(e){keys[e.key]=true;if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"," "].indexOf(e.key)>=0)e.preventDefault()});
+window.addEventListener("keyup",function(e){keys[e.key]=false});
+document.getElementById("startBtn").addEventListener("click",start);
+document.getElementById("againBtn").addEventListener("click",start);
+resize();draw();
+})();
+</script>
+</body>
+</html>
